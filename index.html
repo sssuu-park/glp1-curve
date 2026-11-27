@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GLP-1 체내 용량 시뮬레이터</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c2430;--mute:#667085;--line:#e3e6eb;--accent:#2563eb;--accent2:#f97316;--warn:#b45309;--warnbg:#fff7e6}
+@media(prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1a2029;--ink:#e8ecf2;--mute:#9aa5b5;--line:#2a323d;--accent:#6ea0ff;--accent2:#fb923c;--warn:#f0b35a;--warnbg:#2a2214}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,"Malgun Gothic",sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--mute);margin:0 0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.card h2{font-size:15px;margin:0 0 10px}
+.grid{display:grid;gap:14px;grid-template-columns:1fr 1fr}
+@media(max-width:800px){.grid{grid-template-columns:1fr}}
+label{display:block;font-size:12.5px;color:var(--mute);margin-bottom:3px}
+input,select,button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+input,select{width:100%}
+button{cursor:pointer;background:var(--card)}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.row>div{flex:1 1 120px;min-width:100px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.chips button{padding:4px 10px;font-size:13px;border-radius:99px}
+.inj{display:grid;grid-template-columns:26px 1fr 100px 36px;gap:8px;margin-bottom:6px;align-items:center}
+.inj .no{text-align:right;color:var(--mute);font-variant-numeric:tabular-nums}
+.inj button{padding:4px}
+#chartbox{position:relative;height:420px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}
+.stat{background:var(--bg);border-radius:10px;padding:10px 12px}
+.stat b{display:block;font-size:20px}
+.stat span{font-size:12px;color:var(--mute)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;border-radius:0;padding:5px 12px}
+.seg button.on{background:var(--accent);color:#fff}
+.note{background:var(--warnbg);color:var(--warn);border-radius:10px;padding:10px 12px;font-size:13px}
+details summary{cursor:pointer;font-weight:600}
+small,.mute{color:var(--mute);font-size:12.5px}
+ul.ref{margin:6px 0 0;padding-left:18px;font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>GLP-1 체내 예상 용량 시뮬레이터</h1>
+  <p class="sub">주사 용량과 시간을 입력하면 체내 예상 잔류량(또는 혈중농도) 곡선이 바로 바뀝니다.</p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>1. 약물 선택</h2>
+      <label for="drug">약물</label>
+      <select id="drug"></select>
+      <div class="chips" id="doseChips"></div>
+      <div class="chips" id="escChips"></div>
+      <p class="mute" id="drugNote" style="margin:10px 0 0"></p>
+    </div>
+
+    <div class="card">
+      <h2>2. 반복 주사 일괄 생성</h2>
+      <div class="row">
+        <div><label for="gStart">첫 주사 일시</label><input type="datetime-local" id="gStart"></div>
+        <div><label for="gDose">1회 용량 (mg)</label><input type="number" id="gDose" step="0.05" min="0"></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <div><label for="gInt">간격 (일)</label><input type="number" id="gInt" value="7" min="0.5" step="0.5"></div>
+        <div><label for="gCnt">횟수</label><input type="number" id="gCnt" value="8" min="1" max="60"></div>
+        <div style="flex:0 0 auto"><button class="primary" id="gen">생성</button></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3. 주사 기록 <small>(직접 수정·추가 가능)</small></h2>
+    <div id="injList"></div>
+    <button id="addInj">+ 주사 추가</button>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <div style="flex:0 0 auto" class="seg" id="metric">
+        <button data-m="amount" class="on">체내 총량 (mg)</button>
+        <button data-m="conc">혈중농도 (ng/mL)</button>
+        <button data-m="weight">예상 체중 (kg)</button>
+      </div>
+      <div style="flex:0 0 150px"><label for="w0">시작 체중 (kg, 첫 주사 시점)</label><input type="number" id="w0" value="90" step="0.1" min="20"></div>
+    </div>
+    <div class="stats" id="stats"></div>
+    <div id="chartbox"><canvas id="chart"></canvas></div>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary>약동학 파라미터 (수정 가능)</summary>
+      <div class="row" style="margin-top:10px">
+        <div><label for="pHalf">반감기 (일)</label><input type="number" id="pHalf" step="0.1" min="0.1"></div>
+        <div><label for="pTmax">Tmax (일)</label><input type="number" id="pTmax" step="0.1" min="0.05"></div>
+        <div><label for="pF">생체이용률 F (0~1)</label><input type="number" id="pF" step="0.01" min="0.01" max="1"></div>
+        <div><label for="pVd">분포용적 Vd (L)</label><input type="number" id="pVd" step="0.1" min="0.1"></div>
+        <div style="flex:0 0 auto"><button id="pReset">기본값</button></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <div><label for="pEmax">최대 감량률 Emax (%)</label><input type="number" id="pEmax" step="1" min="0" max="60"></div>
+        <div><label for="pEc50">EC50 (ng/mL)</label><input type="number" id="pEc50" step="10" min="1"></div>
+        <div><label for="pTh">체중 반응 절반 도달 시간 (주)</label><input type="number" id="pTh" step="1" min="1"></div>
+      </div>
+      <p class="mute">체중 모델: 혈중농도 C에 따라 목표 감량률 = Emax·C/(EC50+C)이 정해지고, 실제 체중은 그 목표를 향해 서서히(절반 도달 시간) 따라갑니다. 비당뇨 비만 대상 임상(세마글루타이드 STEP 1, 티르제파타이드 SURMOUNT-1)의 평균 감량률에 맞춰 정한 근사 계수이며, 식이·운동 효과는 따로 넣지 않았습니다. 음영은 대략적인 개인차 범위(평균 효과의 0.5~1.5배)입니다. 투여를 멈추면 같은 속도로 시작 체중 쪽으로 돌아가는 것으로 가정합니다.</p>
+      <p class="mute" style="margin-bottom:0">모델: 1구획 + 1차 흡수(피하주사 depot → 혈중), 반복 투여는 중첩(superposition)으로 계산. 평균적 모집단 값을 쓴 근사이며 개인차(체중·신기능 등)는 반영되지 않습니다.</p>
+    </details>
+  </div>
+
+  <div class="note">⚠ 교육·참고용 추정치입니다. 실제 투여 용량·간격·누락 시 대처는 반드시 의료진과 상의하세요.</div>
+
+  <div class="card" style="margin-top:14px">
+    <h2>참고문헌</h2>
+    <ul class="ref">
+      <li>Wegovy (semaglutide) injection for subcutaneous use — US FDA, 2017</li>
+      <li>Mounjaro (tirzepatide) injection for subcutaneous use — US FDA, 2021</li>
+      <li>에페오토인터주(에페글레나타이드) 허가사항 — 식품의약품안전처, 2026</li>
+      <li>Yoon KH et al. Efpeglenatide — Diabetes, Obesity and Metabolism, 2020</li>
+    </ul>
+    <p class="mute" style="margin-bottom:0">세마글루타이드·티르제파타이드의 기본 파라미터는 위 FDA 라벨의 약동학 항목(반감기 약 1주 / 약 5일, Tmax, 생체이용률, 분포용적)을 바탕으로 한 값입니다. 에페글레나타이드 값은 문헌·허가사항을 직접 대조해 확인하지 못한 <b>잠정 추정치</b>이므로 허가사항 확인 후 파라미터를 수정해 주세요.</p>
+  </div>
+</div>
+
+<script>
+const DRUGS = {
+  sema: {name:'Wegovy (세마글루타이드)', half:7.0, tmax:2.0, F:0.89, Vd:12.5, emax:30, ec50:216, th:12, doses:[0.25,0.5,1,1.7,2.4],
+    esc:{label:'표준 증량 (4주씩 0.25→0.5→1→1.7→2.4)', steps:[0.25,0.5,1,1.7,2.4], weeksEach:4},
+    note:'주 1회 피하주사. 반감기 약 1주, Tmax 1~3일, 생체이용률 약 89%, Vd 약 12.5 L (FDA 라벨).'},
+  tirz: {name:'Mounjaro (티르제파타이드)', half:5.0, tmax:1.5, F:0.80, Vd:10.3, emax:27, ec50:277, th:12, doses:[2.5,5,7.5,10,12.5,15],
+    esc:{label:'표준 증량 (4주씩 2.5→5→7.5→10→12.5→15)', steps:[2.5,5,7.5,10,12.5,15], weeksEach:4},
+    note:'주 1회 피하주사. 반감기 약 5일, Tmax 8~72시간, 생체이용률 약 80%, Vd 약 10.3 L (FDA 라벨).'},
+  efpe: {name:'에페오토인 (에페글레나타이드)', half:6.0, tmax:3.0, F:1.0, Vd:10.0, emax:20, ec50:607, th:12, doses:[2,4,6],
+    esc:null,
+    note:'⚠ 잠정 파라미터입니다. 허가사항/논문 값을 확인해 아래 파라미터를 직접 조정하세요.'}
+};
+const $ = id => document.getElementById(id);
+let state = {drug:'sema', metric:'amount', inj:[], p:null};
+let chart;
+
+// ---- helpers
+const pad = n => String(n).padStart(2,'0');
+const toLocal = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const fmtDate = d => `${d.getMonth()+1}/${d.getDate()}`;
+const fmtFull = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const DAY = 86400000;
+
+// solve ka (>ke) from tmax: tmax = ln(ka/ke)/(ka-ke)
+function solveKa(ke, tmax){
+  const f = ka => Math.log(ka/ke)/(ka-ke);
+  let lo = ke*1.0001, hi = ke*5000;
+  if (tmax >= 1/ke) return lo;
+  for(let i=0;i<200;i++){ const mid=(lo+hi)/2; (f(mid)>tmax) ? lo=mid : hi=mid; }
+  return (lo+hi)/2;
+}
+
+function params(){
+  const half=+$('pHalf').value, tmax=+$('pTmax').value, F=+$('pF').value, Vd=+$('pVd').value;
+  const ke=Math.LN2/half, ka=solveKa(ke,tmax);
+  const emax=(+$('pEmax').value||0)/100, ec50=+$('pEc50').value||1, kw=Math.LN2/((+$('pTh').value||12)*7), w0=+$('w0').value||0;
+  return {half,tmax,F,Vd,ke,ka,emax,ec50,kw,w0};
+}
+
+// amount in body (mg) and central amount from a single dose after t days
+function single(D,t,p){
+  if(t<0) return [0,0];
+  const {F,ka,ke}=p;
+  const depot=F*D*Math.exp(-ka*t);
+  const central=F*D*ka/(ka-ke)*(Math.exp(-ke*t)-Math.exp(-ka*t));
+  return [depot+central, central];
+}
+
+// ---- UI building
+function buildDrugUI(){
+  const sel=$('drug'); sel.innerHTML='';
+  for(const k in DRUGS){ const o=document.createElement('option'); o.value=k; o.textContent=DRUGS[k].name; sel.appendChild(o); }
+  sel.value=state.drug;
+}
+function setP(d){ $('pHalf').value=d.half; $('pTmax').value=d.tmax; $('pF').value=d.F; $('pVd').value=d.Vd; $('pEmax').value=d.emax; $('pEc50').value=d.ec50; $('pTh').value=d.th; }
+function applyDrug(){
+  const d=DRUGS[state.drug];
+  setP(d);
+  $('gDose').value=d.doses[Math.min(1,d.doses.length-1)];
+  $('drugNote').textContent=d.note;
+  const chips=$('doseChips'); chips.innerHTML='';
+  d.doses.forEach(v=>{ const b=document.createElement('button'); b.textContent=v+' mg'; b.onclick=()=>{ $('gDose').value=v; }; chips.appendChild(b); });
+  const esc=$('escChips'); esc.innerHTML='';
+  if(d.esc){ const b=document.createElement('button'); b.textContent='증량 일정 불러오기: '+d.esc.label; b.onclick=()=>{
+      const start=new Date($('gStart').value||Date.now()); const list=[];
+      d.esc.steps.forEach((dose,i)=>{ for(let w=0;w<d.esc.weeksEach;w++){ list.push({dt:toLocal(new Date(start.getTime()+(i*d.esc.weeksEach+w)*7*DAY)),dose}); } });
+      state.inj=list; renderInj(); update();
+    }; esc.appendChild(b); }
+}
+function renderInj(){
+  const box=$('injList'); box.innerHTML='';
+  state.inj.sort((a,b)=>a.dt<b.dt?-1:1);
+  state.inj.forEach((x,i)=>{
+    const r=document.createElement('div'); r.className='inj';
+    const dt=document.createElement('input'); dt.type='datetime-local'; dt.value=x.dt;
+    dt.onchange=()=>{x.dt=dt.value; renderInj(); update();};
+    const ds=document.createElement('input'); ds.type='number'; ds.step='0.05'; ds.min='0'; ds.value=x.dose;
+    ds.oninput=()=>{x.dose=+ds.value; update();};
+    const del=document.createElement('button'); del.textContent='✕'; del.title='삭제';
+    del.onclick=()=>{state.inj.splice(i,1); renderInj(); update();};
+    const no=document.createElement('span'); no.className='no'; no.textContent=i+1;
+    r.append(no,dt,ds,del); box.appendChild(r);
+  });
+  if(!state.inj.length) box.innerHTML='<p class="mute">주사 기록이 없습니다. 위에서 생성하거나 추가하세요.</p>';
+}
+
+// ---- compute + render
+function compute(){
+  const p=params();
+  const inj=state.inj.filter(x=>x.dt&&x.dose>0).map(x=>({t:new Date(x.dt).getTime(),dose:x.dose})).filter(x=>!isNaN(x.t));
+  if(!inj.length||!(p.half>0)||!(p.tmax>0)||!(p.Vd>0)) return null;
+  const t0=Math.min(...inj.map(x=>x.t)), tLast=Math.max(...inj.map(x=>x.t));
+  const endDays=(tLast-t0)/DAY+(state.metric==='weight'?84:Math.max(14,p.half*5));
+  let L=0; // 시작 체중 대비 감량 비율
+  const step=1/8; // 3h
+  const pts=[];
+  for(let d=0; d<=endDays+1e-9; d+=step){
+    let tot=0,cen=0;
+    for(const x of inj){ const [a,c]=single(x.dose,d-(x.t-t0)/DAY,p); tot+=a; cen+=c; }
+    const conc=cen/p.Vd*1000; // mg/L -> ng/mL
+    pts.push({x:d,amount:tot,conc,weight:p.w0*(1-L),wLo:p.w0*(1-1.5*L),wHi:p.w0*(1-0.5*L)});
+    L+=p.kw*(p.emax*conc/(p.ec50+conc)-L)*step;
+  }
+  return {p,inj,t0,tLast,endDays,pts};
+}
+
+function update(){
+  const c=compute();
+  const stats=$('stats');
+  if(!c){ stats.innerHTML=''; if(chart){chart.data.datasets[0].data=[];chart.update();} return; }
+  const m=state.metric, isW=m==='weight', unit=m==='amount'?'mg':isW?'kg':'ng/mL';
+  const val=pt=>pt[m];
+  const data=c.pts.map(pt=>({x:pt.x,y:val(pt)}));
+  const peak=c.pts.reduce((a,b)=>val(b)>val(a)?b:a);
+  const nowD=(Date.now()-c.t0)/DAY;
+  const nowPt=(nowD>=0&&nowD<=c.endDays)?c.pts[Math.round(nowD/(1/8))]:null;
+  const lastD=(c.tLast-c.t0)/DAY, atLast=c.pts[Math.round(lastD/(1/8))];
+  const f=v=>v>=100?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2);
+  if(isW){
+    const low=c.pts.reduce((a,b)=>b.weight<a.weight?b:a), w0=c.p.w0;
+    const pct=pt=>((pt.weight/w0-1)*100).toFixed(1)+'%';
+    stats.innerHTML=
+      `<div class="stat"><span>지금(오늘) 예상 체중</span><b>${nowPt?nowPt.weight.toFixed(1)+' kg':'범위 밖'}</b></div>`+
+      `<div class="stat"><span>지금 시작 대비 변화</span><b>${nowPt?pct(nowPt):'-'}</b></div>`+
+      `<div class="stat"><span>최저 예상 (${fmtDate(new Date(c.t0+low.x*DAY))})</span><b>${low.weight.toFixed(1)} kg (${pct(low)})</b></div>`+
+      `<div class="stat"><span>최저 시점 개인차 범위</span><b>${low.wLo.toFixed(1)}~${low.wHi.toFixed(1)} kg</b></div>`;
+  } else stats.innerHTML=
+    `<div class="stat"><span>최고치 (${fmtDate(new Date(c.t0+peak.x*DAY))})</span><b>${f(val(peak))} ${unit}</b></div>`+
+    `<div class="stat"><span>마지막 주사 시점</span><b>${f(val(atLast))} ${unit}</b></div>`+
+    `<div class="stat"><span>지금(오늘)</span><b>${nowPt?f(val(nowPt))+' '+unit:'범위 밖'}</b></div>`+
+    `<div class="stat"><span>총 주사 횟수 / 누적 투여량</span><b>${c.inj.length}회 / ${f(c.inj.reduce((s,x)=>s+x.dose,0))} mg</b></div>`;
+
+  const ds={label:m==='amount'?'체내 총량 (mg)':isW?'예상 체중 (kg)':'혈중농도 (ng/mL)',data,borderColor:getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()||'#2563eb',
+    backgroundColor:'rgba(37,99,235,.12)',fill:!isW,pointRadius:0,borderWidth:2,tension:0.2};
+  const bands=isW?[
+    {label:'개인차 범위',band:true,data:c.pts.map(pt=>({x:pt.x,y:pt.wHi})),borderWidth:0,pointRadius:0,fill:false},
+    {label:'개인차 범위',band:true,data:c.pts.map(pt=>({x:pt.x,y:pt.wLo})),borderWidth:0,pointRadius:0,fill:'-1',backgroundColor:'rgba(37,99,235,.13)'}]:[];
+  const injPts={label:'주사 시점',inj:true,data:c.inj.map(x=>{const d=(x.t-c.t0)/DAY; const pt=c.pts[Math.round(d/(1/8))]; return {x:d,y:val(pt),dose:x.dose};}),
+    showLine:false,type:'scatter',order:-1,pointRadius:3.5,pointHoverRadius:5,pointStyle:'circle',pointBorderColor:'#fff',pointBorderWidth:1,backgroundColor:getComputedStyle(document.documentElement).getPropertyValue('--accent2').trim()||'#0f9d8a',borderColor:'transparent'};
+
+  const span=c.endDays, tickStep=span>120?14:span>50?7:span>20?2:1;
+  const mute=getComputedStyle(document.documentElement).getPropertyValue('--mute').trim();
+  const grid=getComputedStyle(document.documentElement).getPropertyValue('--line').trim();
+  const cfg={type:'line',data:{datasets:[ds,injPts,...bands]},options:{
+    responsive:true,maintainAspectRatio:false,animation:false,parsing:false,
+    interaction:{mode:'nearest',axis:'x',intersect:false},
+    scales:{
+      x:{type:'linear',min:0,max:span,ticks:{stepSize:tickStep,color:mute,maxRotation:0,autoSkip:true,callback:v=>fmtDate(new Date(c.t0+v*DAY))},grid:{color:grid},title:{display:true,text:'날짜',color:mute}},
+      y:{beginAtZero:!isW,ticks:{color:mute},grid:{color:grid},title:{display:true,text:unit,color:mute}}
+    },
+    plugins:{legend:{labels:{color:mute,filter:(it,d)=>!d.datasets[it.datasetIndex].band||it.datasetIndex===3}},tooltip:{filter:i=>!i.dataset.band,callbacks:{
+      title:items=>fmtFull(new Date(c.t0+items[0].parsed.x*DAY)),
+      label:i=>i.dataset.inj?`주사 ${i.raw.dose} mg`:isW?[`예상 체중: ${i.parsed.y.toFixed(1)} kg`,`개인차 범위: ${c.pts[i.dataIndex].wLo.toFixed(1)}~${c.pts[i.dataIndex].wHi.toFixed(1)} kg`]:`${i.dataset.label}: ${f(i.parsed.y)} ${unit}`
+    }}}
+  },plugins:[{id:'injLines',beforeDatasetsDraw(ch){ const {ctx,chartArea:a,scales:{x}}=ch; const col=injPts.backgroundColor;
+      const xs=c.inj.map(v=>(v.t-c.t0)/DAY).sort((p,q)=>p-q); const showNo=xs.length<=30;
+      ctx.save(); ctx.strokeStyle=col; ctx.globalAlpha=.45; ctx.lineWidth=1; ctx.setLineDash([2,3]); ctx.font='11px sans-serif'; ctx.textAlign='center'; ctx.fillStyle=col;
+      xs.forEach((d,k)=>{ const px=x.getPixelForValue(d); ctx.beginPath(); ctx.moveTo(px,a.top+(showNo?14:0)); ctx.lineTo(px,a.bottom); ctx.stroke();
+        if(showNo){ ctx.globalAlpha=1; ctx.fillText(k+1,px+(k===0?5:0),a.top+10); ctx.globalAlpha=.45; } });
+      ctx.restore(); }},{id:'now',afterDatasetsDraw(ch){ if(nowD<0||nowD>span) return; const {ctx,chartArea:a,scales:{x}}=ch; const px=x.getPixelForValue(nowD);
+      ctx.save(); ctx.strokeStyle='#e5484d'; ctx.setLineDash([4,4]); ctx.beginPath(); ctx.moveTo(px,a.top); ctx.lineTo(px,a.bottom); ctx.stroke();
+      ctx.fillStyle='#e5484d'; ctx.font='11px sans-serif'; ctx.fillText('오늘',px+4,a.top+26); ctx.restore(); }}]};
+  if(chart) chart.destroy();
+  chart=new Chart($('chart'),cfg);
+}
+
+// ---- events
+$('drug').onchange=e=>{state.drug=e.target.value; applyDrug(); generate();};
+$('pReset').onclick=()=>{ setP(DRUGS[state.drug]); update();};
+['pHalf','pTmax','pF','pVd','pEmax','pEc50','pTh','w0'].forEach(id=>$(id).oninput=update);
+$('metric').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; state.metric=b.dataset.m;
+  [...$('metric').children].forEach(x=>x.classList.toggle('on',x===b)); update(); };
+$('addInj').onclick=()=>{ const last=state.inj[state.inj.length-1];
+  const d=last?new Date(new Date(last.dt).getTime()+7*DAY):new Date();
+  state.inj.push({dt:toLocal(d),dose:last?last.dose:+$('gDose').value}); renderInj(); update(); };
+function generate(){
+  const start=new Date($('gStart').value).getTime(), dose=+$('gDose').value, iv=+$('gInt').value, n=Math.min(60,Math.max(1,+$('gCnt').value|0));
+  if(isNaN(start)||!(dose>0)||!(iv>0)) return;
+  state.inj=Array.from({length:n},(_,i)=>({dt:toLocal(new Date(start+i*iv*DAY)),dose}));
+  renderInj(); update();
+}
+$('gen').onclick=generate;
+
+// ---- init
+(function(){
+  const s=new Date(); s.setDate(s.getDate()-14); s.setHours(9,0,0,0);
+  $('gStart').value=toLocal(s);
+  buildDrugUI(); applyDrug(); generate();
+})();
+</script>
+</body>
+</html>
